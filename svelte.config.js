@@ -12,6 +12,13 @@ const config = {
     adapter: adapter({
       fallback: "index.html",
     }),
+    alias: {
+			// 这个别名将 `$lib` 指向 `src/lib`
+			'$lib': 'src/lib',
+
+			// 这个别名允许你导入 $lib 目录下的子文件，例如 $lib/core/store
+			'$lib/*': 'src/lib/*'
+		},
   },
 };
 
