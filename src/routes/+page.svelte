@@ -15,6 +15,21 @@
   import { bracketMatching } from '@codemirror/language';
   import { vim, Vim } from '@replit/codemirror-vim';
 
+  import { 
+    readFile, 
+    writeFile,
+    getInitialPaths,
+    verifyDirectoryExists,
+    resolvePath,
+  } from '$lib/core/tauri-api';
+  import { 
+    fileState, 
+    projectStore,
+    statusBarMessage, 
+    showStatusMessage, 
+    loadFileToEditor 
+  } from '$lib/core/store';
+
   // --- Resizer 逻辑  ---
   let editorHeight = 70;
   let isResizing = false;
@@ -51,6 +66,18 @@
   }
   // --- Resizer 逻辑结束 ---
 
+  // --- 智能路径显示 ---
+  $: displayPath = (() => {
+    const root = $projectStore.root;
+    const currentFile = $fileState.path;
+
+    if (!root || !currentFile) return currentFile;
+    if (!currentFile.startsWith(root)) return currentFile; // 外部文件
+
+    // +1 是为了去掉路径分隔符 / 或 \
+    const relativePath = currentFile.substring(root.length + 1);
+    return relativePath === '' ? '/' : relativePath; // 如果根目录本身被打开
+  })();
 
   // --- CodeMirror 逻辑 ---
   let editorEl: HTMLDivElement;
@@ -71,17 +98,97 @@ function helloWorld() {
 helloWorld();
 `;
 
-  onMount(() => {
+  async function initializeEditor() {
+    // --- 1. 应用启动逻辑 ---
+    try {
+        const paths = await getInitialPaths();
+        // 简单的判断逻辑：如果CWD是根目录，则认为它“不友好”
+        const isCwdSane = paths.cwd.length > 3; // 避免 '/', 'C:\' 
+
+        if (isCwdSane) {
+            projectStore.set({ root: paths.cwd });
+            showStatusMessage(`Workspace initialized at: ${paths.cwd}`);
+        } else if (paths.home_dir) {
+            projectStore.set({ root: paths.home_dir });
+            showStatusMessage(`Workspace initialized at Home: ${paths.home_dir}`);
+        }
+    } catch (error) {
+        showStatusMessage(`Error initializing workspace: ${error}`);
+    }
     // --- 使用 Vim API 进行自定义 ---
     // 1. 定义 Ex 命令 (例如保存文件)
-    Vim.defineEx('write', 'w', () => {
-      const content = view.state.doc.toString();
-      console.log('--- Executing :w ---');
-      console.log('File content retrieved, ready to be saved via Tauri.');
-      // 在这里调用 Tauri 后端函数
-      // invoke('save_file_command', { path: 'untitled.js', content: content });
-      alert("':w' command executed! Check the browser console.");
+
+    // 新的 :r 命令
+    Vim.defineEx('root', 'r', async (cm, params) => {
+        const targetPath = params.args?.[0];
+        if (!targetPath) {
+            showStatusMessage(`Current root: ${$projectStore.root || 'Not set'}`);
+            return;
+        }
+        
+        const newPotentialRoot = await resolvePath(targetPath, $projectStore.root);
+        const isValid = await verifyDirectoryExists(newPotentialRoot);
+
+        if (isValid) {
+            projectStore.set({ root: newPotentialRoot });
+            showStatusMessage(`Root changed to: ${newPotentialRoot}`);
+        } else {
+            showStatusMessage(`Error: Directory not found - ${newPotentialRoot}`);
+        }
     });
+
+    // :w 命令 - 保存文件
+    Vim.defineEx('write', 'w', async (cm: any, params: { args?: string[] }) => {
+      const userInputPath = params.args?.[0];
+        // 如果用户没输入路径，就用当前文件的路径。否则，解析用户输入的新路径。
+        const targetPath = userInputPath 
+            ? await resolvePath(userInputPath, $projectStore.root)
+            : $fileState.path;
+
+      if (!targetPath || targetPath === 'untitled.js') {
+        showStatusMessage('Error: No filename. Use :w <filename>');
+        return;
+      }
+
+      const content = view.state.doc.toString();
+      showStatusMessage(`Saving ${targetPath}...`);
+
+      try {
+        await writeFile(targetPath, content);
+            // 如果是新保存或另存为，需要更新 fileState
+            if (targetPath !== $fileState.path) {
+                loadFileToEditor(targetPath, content, view);
+            } else {
+                fileState.update(s => ({ ...s, isDirty: false }));
+            }
+            showStatusMessage(`Saved: ${displayPath}`);
+
+      } catch (error) {
+        showStatusMessage(`Error: ${(error as Error).message}`);
+      }
+    });
+
+    // :e 命令 - 编辑文件
+    Vim.defineEx('edit', 'e', async (cm: any, params: { args?: string[] }) => {
+      const targetPath = params.args?.[0];
+      if (!targetPath) {
+        showStatusMessage('Error: Filename must be specified for :e');
+        return;
+      }
+
+      const absolutePath = await resolvePath(targetPath, $projectStore.root);
+        showStatusMessage(`Opening "${absolutePath}"...`);
+
+
+      try {
+        const content = await readFile(absolutePath);
+            loadFileToEditor(absolutePath, content, view);
+            showStatusMessage(`Opened: ${displayPath}`);
+      } catch (error) {
+        showStatusMessage(`Error: ${(error as Error).message}`);
+      }
+    });
+
 
     // 2. 映射快捷键 (一个非常流行的配置: jj -> Esc)
     Vim.map("jj", "<Esc>", "insert");
@@ -126,6 +233,11 @@ helloWorld();
       state: startState,
       parent: editorEl,
     });
+  }
+
+  onMount(() => {
+    
+    initializeEditor();
     
     // --- 更新状态栏的正确方式: 监听自定义DOM事件 ---
     const onVimModeChange = (e: Event) => {
@@ -173,10 +285,14 @@ helloWorld();
   </div>
 
   <div class="status-bar">
-    <div class="mode">-- {vimMode.toUpperCase()} --</div>
-    <div class="file-info">untitled.js</div>
-    <div class="cursor-pos">1:1</div>
-  </div>
+  <div class="mode">-- {vimMode.toUpperCase()} --</div>
+  {#if $statusBarMessage}
+    <div class="status-message">{$statusBarMessage}</div>
+  {:else}
+    <div class="file-info">{$fileState.path} {$fileState.isDirty ? '[+]' : ''}</div>
+  {/if}
+  <div class="cursor-pos">1:1</div>
+</div>
 </div>
 
 <style>
@@ -235,6 +351,13 @@ helloWorld();
     padding: 0 10px;
     box-sizing: border-box;
     flex-shrink: 0;
+  }
+  .status-message {
+    color: white;
+    background-color: #3a3d41;
+    padding: 0 10px;
+    flex-grow: 1;
+    text-align: center;
   }
   .mode {
     font-weight: bold;
