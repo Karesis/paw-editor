@@ -13,13 +13,9 @@
   import { javascript } from '@codemirror/lang-javascript';
   import { oneDark } from '@codemirror/theme-one-dark';
   import { bracketMatching } from '@codemirror/language';
-  // 假设你会用到 Tauri 的 API, 可以在需要时取消注释
-  // import { invoke } from '@tauri-apps/api/tauri';
-
-  // --- 正确的 Vim 扩展导入 ---
   import { vim, Vim } from '@replit/codemirror-vim';
 
-  // --- Resizer 逻辑 (保持不变) ---
+  // --- Resizer 逻辑  ---
   let editorHeight = 70;
   let isResizing = false;
 
@@ -82,7 +78,7 @@ helloWorld();
       const content = view.state.doc.toString();
       console.log('--- Executing :w ---');
       console.log('File content retrieved, ready to be saved via Tauri.');
-      // 在这里调用你的 Tauri 后端函数
+      // 在这里调用 Tauri 后端函数
       // invoke('save_file_command', { path: 'untitled.js', content: content });
       alert("':w' command executed! Check the browser console.");
     });
@@ -94,7 +90,6 @@ helloWorld();
     const startState = EditorState.create({
       doc: initialContent,
       extensions: [
-        // 核心: 严格按照官方文档的顺序
         // 1. 首先放入 vim() 扩展
         vim(),
         // 2. 放入其他所有扩展
@@ -111,11 +106,9 @@ helloWorld();
         
         EditorView.theme({
             "&": {
-                // --- 终极修复 ---
                 width: "100%", // 显式设置宽度为100%
                 height: "100%",
                 boxSizing: "border-box", // 确保 padding 和 border 被包含在宽高内
-                // --- 修复结束 ---
                 fontSize: "14px",
             },
             ".cm-scroller": {
