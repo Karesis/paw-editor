@@ -45,29 +45,11 @@ async fn read_file(path: String) -> CommandResult<String> {
 
 #[tauri::command]
 async fn write_file(path: String, content: String) -> CommandResult<()> {
-    // 增加更详细的日志
-    println!("[Debug] Attempting to write file. Target path: '{}'", path);
-    
-    match write(&path, content).await {
-        Ok(_) => {
-            println!("[Debug] SUCCESS: File '{}' was written successfully.", path);
-            Ok(())
-        }
-        Err(e) => {
-            // 使用 eprintln! 打印错误，这是一种好习惯
-            eprintln!("[Debug] CRITICAL FAILURE: Could not write to file '{}'. Reason: {}", path, e);
-            Err(CommandError::from(e)) // 将错误返回给前端
-        }
-    }
+    println!("Writing file to: {}", path); // 后端调试日志
+    write(path, content)
+        .await
+        .map_err(CommandError::from)
 }
-
-// #[tauri::command]
-// async fn write_file(path: String, content: String) -> CommandResult<()> {
-//     println!("Writing file to: {}", path); // 后端调试日志
-//     write(path, content)
-//         .await
-//         .map_err(CommandError::from)
-// }
 
 // --- 新增: 应用启动时获取路径的命令 ---
 #[tauri::command]
