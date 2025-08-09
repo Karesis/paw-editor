@@ -1,0 +1,13 @@
+/* 将原本在 Svelte 组件 :global() 中的样式移到这里。
+  注意：在普通的 .css 文件中，不需要 :global() 包裹。
+*/
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #1e1e1e; /* 确保背景永远是深色 */
+  color: #d4d4d4;
+  font-family: 'SF Mono', 'Consolas', 'Menlo', monospace;
+}
