@@ -1,13 +1,25 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { EditorState } from '@codemirror/state';
-  import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightActiveLine } from '@codemirror/view';
-  import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+  import {
+    EditorView,
+    keymap,
+    lineNumbers,
+    highlightActiveLineGutter,
+    highlightActiveLine,
+    drawSelection
+  } from '@codemirror/view';
+  import { history, historyKeymap } from '@codemirror/commands';
   import { javascript } from '@codemirror/lang-javascript';
-  import { oneDark } from '@codemirror/theme-one-dark'; // 一个流行的暗色主题
+  import { oneDark } from '@codemirror/theme-one-dark';
   import { bracketMatching } from '@codemirror/language';
+  // 假设你会用到 Tauri 的 API, 可以在需要时取消注释
+  // import { invoke } from '@tauri-apps/api/tauri';
 
-  // --- Resizer Logic (from previous step) ---
+  // --- 正确的 Vim 扩展导入 ---
+  import { vim, Vim } from '@replit/codemirror-vim';
+
+  // --- Resizer 逻辑 (保持不变) ---
   let editorHeight = 70;
   let isResizing = false;
 
@@ -32,7 +44,6 @@
     window.removeEventListener('mouseup', handleMouseUp);
   }
 
-    // --- Keyboard Resizer Logic ---
   function handleKeyDown(event: KeyboardEvent) {
     if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
       event.preventDefault();
@@ -42,17 +53,20 @@
       editorHeight = Math.min(90, editorHeight + 1);
     }
   }
-  // --- End Resizer Logic ---
+  // --- Resizer 逻辑结束 ---
 
 
-  // --- CodeMirror Logic ---
+  // --- CodeMirror 逻辑 ---
   let editorEl: HTMLDivElement;
   let view: EditorView;
 
-  // 编辑器的初始内容
+  // 用于状态栏的响应式变量
+  let vimMode = 'normal';
+
   const initialContent = `// Welcome to Paw Editor!
-// This is a Tauri + Svelte + CodeMirror 6 setup.
-// Let's start coding!
+// Correctly using @replit/codemirror-vim now.
+// Press 'jj' in INSERT mode to exit.
+// Type ':w' in NORMAL mode to see the save command.
 
 function helloWorld() {
   console.log("Hello, from Paw Editor!");
@@ -62,32 +76,56 @@ helloWorld();
 `;
 
   onMount(() => {
+    // --- 使用 Vim API 进行自定义 ---
+    // 1. 定义 Ex 命令 (例如保存文件)
+    Vim.defineEx('write', 'w', () => {
+      const content = view.state.doc.toString();
+      console.log('--- Executing :w ---');
+      console.log('File content retrieved, ready to be saved via Tauri.');
+      // 在这里调用你的 Tauri 后端函数
+      // invoke('save_file_command', { path: 'untitled.js', content: content });
+      alert("':w' command executed! Check the browser console.");
+    });
+
+    // 2. 映射快捷键 (一个非常流行的配置: jj -> Esc)
+    Vim.map("jj", "<Esc>", "insert");
+
+    // --- 创建 Editor ---
     const startState = EditorState.create({
       doc: initialContent,
       extensions: [
-        lineNumbers(), // 显示行号
-        highlightActiveLineGutter(), // 高亮当前行号
-        history(), // 撤销/重做历史记录
-        bracketMatching(), // 括号匹配
-        highlightActiveLine(), // 高亮当前行
-        javascript(), // JavaScript 语法高亮
-        oneDark, // 使用 oneDark 主题
-        keymap.of([...defaultKeymap, ...historyKeymap]), // 绑定默认快捷键
-        // 我们稍后会在这里添加 Vim 模式
-        EditorView.theme({ // 自定义样式以完美融入我们的布局
+        // 核心: 严格按照官方文档的顺序
+        // 1. 首先放入 vim() 扩展
+        vim(),
+        // 2. 放入其他所有扩展
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        history(),
+        bracketMatching(),
+        highlightActiveLine(),
+        drawSelection(), // 对于Vim的可视模式(visual mode)至关重要
+        javascript(),
+        oneDark,
+        // 这里的快捷键会在 Vim 的 insert 模式下生效 (例如撤销/重做)
+        keymap.of([...historyKeymap]),
+        
+        EditorView.theme({
             "&": {
+                // --- 终极修复 ---
+                width: "100%", // 显式设置宽度为100%
                 height: "100%",
+                boxSizing: "border-box", // 确保 padding 和 border 被包含在宽高内
+                // --- 修复结束 ---
                 fontSize: "14px",
             },
             ".cm-scroller": {
                 overflow: "auto",
                 fontFamily: "'SF Mono', 'Consolas', 'Menlo', monospace"
             },
-            ".cm-gutters": {
-                backgroundColor: "#1e1e1e", // 匹配我们的面板背景色
-                borderRight: "1px solid #2c2c2c"
-            }
-        })
+            "&.cm-focused": {
+                outline: "none" // 移除焦点时的轮廓线
+            },
+        }),
       ],
     });
 
@@ -95,10 +133,24 @@ helloWorld();
       state: startState,
       parent: editorEl,
     });
+    
+    // --- 更新状态栏的正确方式: 监听自定义DOM事件 ---
+    const onVimModeChange = (e: Event) => {
+        const newMode = (e as CustomEvent).detail.mode;
+        if (newMode && newMode !== vimMode) {
+            vimMode = newMode;
+        }
+    };
+    view.dom.addEventListener('vim-mode-change', onVimModeChange);
+    
+    // 在组件销毁时返回一个清理函数，移除监听器
+    return () => {
+        view?.dom.removeEventListener('vim-mode-change', onVimModeChange);
+    };
   });
 
   onDestroy(() => {
-    // 组件销毁时，清理 CodeMirror 实例以防止内存泄漏
+    // 销毁 view 实例以防止内存泄漏
     if (view) {
       view.destroy();
     }
@@ -107,12 +159,9 @@ helloWorld();
 </script>
 
 <div class="main-container">
-  <!-- Editor Pane -->
   <div class="editor-pane" style="height: {editorHeight}%;" bind:this={editorEl}>
-    <!-- CodeMirror 会被挂载到这里 -->
-  </div>
+    </div>
 
-  <!-- Resizer Handle -->
   <div 
     class="resizer" 
     on:mousedown={handleMouseDown}
@@ -126,14 +175,12 @@ helloWorld();
     aria-label="Editor and terminal panel resizer"
   ></div>
 
-  <!-- Terminal Pane -->
   <div class="terminal-pane">
     <div class="placeholder-text">终端区</div>
   </div>
 
-  <!-- Status Bar -->
   <div class="status-bar">
-    <div class="mode">-- INSERT --</div>
+    <div class="mode">-- {vimMode.toUpperCase()} --</div>
     <div class="file-info">untitled.js</div>
     <div class="cursor-pos">1:1</div>
   </div>
@@ -150,23 +197,19 @@ helloWorld();
     color: #d4d4d4;
     font-family: 'SF Mono', 'Consolas', 'Menlo', monospace;
   }
-
   .main-container {
     display: flex;
     flex-direction: column;
     width: 100vw;
     height: 100vh;
   }
-
   .editor-pane {
     width: 100%;
     background-color: #1e1e1e;
-    /* 移除内边距，CodeMirror 会自己处理内部空间 */
     padding: 0;
     box-sizing: border-box;
-    overflow: hidden; /* 内部的滚动条由 CodeMirror 控制 */
+    overflow: hidden;
   }
-
   .resizer {
     width: 100%;
     height: 5px;
@@ -174,11 +217,9 @@ helloWorld();
     cursor: ns-resize;
     flex-shrink: 0;
   }
-  
   .resizer:hover {
     background-color: #4f4f4f;
   }
-
   .terminal-pane {
     flex-grow: 1;
     width: 100%;
@@ -189,7 +230,6 @@ helloWorld();
     display: flex;
     flex-direction: column;
   }
-
   .placeholder-text {
     color: #555;
     font-size: 2rem;
@@ -199,7 +239,6 @@ helloWorld();
     height: 100%;
     user-select: none;
   }
-
   .status-bar {
     display: flex;
     justify-content: space-between;
@@ -213,11 +252,9 @@ helloWorld();
     box-sizing: border-box;
     flex-shrink: 0;
   }
-
   .mode {
     font-weight: bold;
   }
-
   .file-info {
     flex-grow: 1;
     text-align: center;
