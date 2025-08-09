@@ -11,8 +11,7 @@ Paw Editor is a lightweight, modern code editor built for developers who live in
 
 ---
 
-![Paw Editor Screenshot](https://raw.githubusercontent.com/karesis/paw-editor/main/paw-editor.png)
-*(Recommendation: Please replace this with an actual screenshot of your editor in action!)*
+![Paw Editor Screenshot](https://github.com/Karesis/paw-editor/blob/dev/docs/paw-editor.png)
 
 ---
 
